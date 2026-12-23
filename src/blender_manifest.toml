@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+
+id = "sharp_boolean"
+version = "2.0.1"
+name = "Sharp Boolean"
+tagline = "Hard-surface Sharp Boolean workflow with live Geometry Nodes, cutter parenting, live slice, and finishing helpers"
+maintainer = "Sharp Boolean"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+
+tags = ["Modeling", "Mesh"]
