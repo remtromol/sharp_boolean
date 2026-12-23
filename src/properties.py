@@ -59,6 +59,22 @@ def _on_parent_cutter_update(self, context):
     sync_active_modifier_parenting(context, self.parent_cutter)
 
 
+def _on_operand_type_update(self, context):
+    if _SYNCING_UI:
+        return
+    if self.operand_type == "COLLECTION":
+        with suppress_ui_sync():
+            self.active_mod_index = -1
+
+
+def _on_cutter_collection_update(self, context):
+    if _SYNCING_UI:
+        return
+    if self.cutter_collection is not None:
+        with suppress_ui_sync():
+            self.active_mod_index = -1
+
+
 def _on_active_mod_index_update(self, context):
     if _SYNCING_UI or context is None:
         return
@@ -118,18 +134,21 @@ class SharpBooleanSettings(PropertyGroup):
             ("COLLECTION", "Collection", "Use all mesh objects inside the chosen Collection"),
         ],
         default="OBJECT",
+        update=_on_operand_type_update,
     )
 
     cutter_collection: PointerProperty(
         name="Collection",
         description="Collection of cutter meshes to use for Collection Booleans",
         type=bpy.types.Collection,
+        update=_on_cutter_collection_update,
     )
 
     active_mod_index: IntProperty(
         name="Active Boolean Index",
-        description="Selected Boolean modifier in the Active Boolean list",
-        default=0,
+        description="Selected Boolean modifier in the Active Boolean list (-1 when deselected)",
+        default=-1,
+        min=-1,
         update=_on_active_mod_index_update,
     )
 

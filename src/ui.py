@@ -3,6 +3,7 @@ from bpy.types import Panel, UIList
 
 from .operators import (
     get_boolean_modifiers,
+    get_selected_panel_boolean_modifier,
     is_sharp_bool_modifier,
     is_supported_boolean_modifier,
 )
@@ -188,12 +189,14 @@ class VIEW3D_PT_sharp_boolean(Panel):
             row.operator("sharp_boolean.add_weighted_normal_helper", text="+ Weighted Normal", icon="MOD_NORMALEDIT")
 
         # 10. Commit / Apply Section (Bottom)
+        selected_bool = get_selected_panel_boolean_modifier(context, active)
         box = layout.box()
         col = box.column(align=True)
         col.label(text="Commit & Mark Meeting Edges", icon="CHECKMARK")
 
         row = col.row(align=True)
         row.scale_y = 1.25
+        row.enabled = selected_bool is not None
         op_apply = row.operator(
             "sharp_boolean.apply_boolean",
             text="Apply Boolean & Mark Sharp",

@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "sharp_boolean"
-version = "2.0.1"
+version = "2.0.2"
 name = "Sharp Boolean"
 tagline = "Hard-surface Sharp Boolean workflow with live Geometry Nodes, cutter parenting, live slice, and finishing helpers"
 maintainer = "Sharp Boolean"

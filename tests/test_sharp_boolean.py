@@ -248,6 +248,58 @@ def test_panel_sync_no_silent_fallback_and_convert_fidelity():
     assert any(getattr(h, "__name__", "") == "_on_load_post" for h in bpy.app.handlers.load_post)
 
 
+def test_auto_deselect_for_new_cut_and_collection():
+    _reset_scene()
+    target, cutter1 = _make_pair(
+        lambda: bpy.ops.mesh.primitive_cube_add(size=2, location=(0, 0, 0)),
+        lambda: bpy.ops.mesh.primitive_cube_add(size=1, location=(0.7, 0.7, 0.7)),
+    )
+    st = bpy.context.scene.sharp_boolean
+    st.mode = "LIVE"
+    st.solver = "EXACT"
+    st.operation = "DIFFERENCE"
+    assert bpy.ops.sharp_boolean.add_boolean() == {"FINISHED"}
+    first_mod = target.modifiers[0]
+    assert st.active_mod_index == 0
+
+    # Select a second cutter + target (2 meshes) -> triggers auto-deselect
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(-0.7, -0.7, -0.7))
+    cutter2 = bpy.context.active_object
+    bpy.ops.object.select_all(action="DESELECT")
+    cutter2.select_set(True)
+    target.select_set(True)
+    bpy.context.view_layer.objects.active = target
+    sharp_boolean.operators.sync_selection_state(bpy.context)
+
+    assert st.active_mod_index == -1, "Expected auto-deselect when 2+ meshes selected!"
+    assert not bpy.ops.sharp_boolean.remove_boolean.poll(), "Remove should be disabled while deselected"
+    assert not bpy.ops.sharp_boolean.move_boolean.poll(), "Move should be disabled while deselected"
+
+    # Change Operation & Solver for the NEW cut -> must NOT mutate first_mod
+    st.operation = "UNION"
+    st.solver = "FLOAT"
+    assert first_mod.node_group.name == "SharpBool_DIFFERENCE_EXACT_OBJECT", (
+        f"Existing Boolean was mutated while deselected: {first_mod.node_group.name}"
+    )
+
+    # Add the second Boolean -> selects the newly created Boolean
+    assert bpy.ops.sharp_boolean.add_boolean() == {"FINISHED"}
+    assert len(target.modifiers) == 2
+    assert target.modifiers[1].node_group.name == "SharpBool_UNION_FLOAT_OBJECT"
+    assert st.active_mod_index == 1
+
+    # Return to selecting only target -> auto-reselects active Boolean
+    bpy.ops.object.select_all(action="DESELECT")
+    target.select_set(True)
+    bpy.context.view_layer.objects.active = target
+    sharp_boolean.operators.sync_selection_state(bpy.context)
+    assert st.active_mod_index == 1
+
+    # Switch Operand to COLLECTION -> auto-deselects
+    st.operand_type = "COLLECTION"
+    assert st.active_mod_index == -1, "Expected auto-deselect on switching to Collection operand"
+
+
 def main():
     sharp_boolean.register()
     tests = [
@@ -257,6 +309,7 @@ def main():
         test_live_slice_manifold_fallback_and_shared_cutter_hide,
         test_smart_stack_order_and_bevel_helper,
         test_panel_sync_no_silent_fallback_and_convert_fidelity,
+        test_auto_deselect_for_new_cut_and_collection,
     ]
     failed = 0
     for fn in tests:

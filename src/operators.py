@@ -37,12 +37,87 @@ def get_boolean_modifiers(obj):
     return [m for m in obj.modifiers if is_supported_boolean_modifier(m)]
 
 
+_LAST_SELECTION_SIG = None
+
+
+def reset_selection_tracking():
+    global _LAST_SELECTION_SIG
+    _LAST_SELECTION_SIG = None
+
+
+def _capture_selection_signature(context):
+    if context is None:
+        return None
+    active = getattr(context, "active_object", None)
+    active_ptr = active.as_pointer() if active is not None else 0
+    selected = getattr(context, "selected_objects", None) or []
+    mesh_ptrs = tuple(sorted(o.as_pointer() for o in selected if o is not None and o.type == "MESH"))
+    return (active_ptr, mesh_ptrs)
+
+
+def mark_selection_synced(context):
+    global _LAST_SELECTION_SIG
+    _LAST_SELECTION_SIG = _capture_selection_signature(context)
+
+
+def sync_selection_state(context, force: bool = False):
+    """Auto-deselect when 2+ meshes are selected (new cut prep); re-select active Boolean on single mesh."""
+    global _LAST_SELECTION_SIG
+    if context is None or context.scene is None or not hasattr(context.scene, "sharp_boolean"):
+        return
+    sig = _capture_selection_signature(context)
+    if not force and sig == _LAST_SELECTION_SIG:
+        return
+    _LAST_SELECTION_SIG = sig
+
+    settings = context.scene.sharp_boolean
+    obj = getattr(context, "active_object", None)
+    if obj is None or obj.type != "MESH":
+        with suppress_ui_sync():
+            settings.active_mod_index = -1
+        return
+
+    selected_meshes = [o for o in (getattr(context, "selected_objects", None) or []) if o is not None and o.type == "MESH"]
+    if len(selected_meshes) >= 2:
+        with suppress_ui_sync():
+            settings.active_mod_index = -1
+        return
+
+    mod = get_target_boolean_modifier(obj)
+    if mod is not None:
+        obj.modifiers.active = mod
+        with suppress_ui_sync():
+            settings.active_mod_index = get_modifier_index(obj, mod)
+        sync_panel_from_modifier(settings, mod)
+    else:
+        with suppress_ui_sync():
+            settings.active_mod_index = -1
+
+
 def get_active_boolean_modifier(obj):
     """Return active modifier only if it is a supported Boolean, otherwise None."""
     if obj is None or obj.type != "MESH":
         return None
     active = obj.modifiers.active
     return active if is_supported_boolean_modifier(active) else None
+
+
+def get_selected_panel_boolean_modifier(context, obj=None):
+    """Return the Boolean modifier currently selected in Active Boolean UIList, or None if deselected."""
+    if context is None or context.scene is None or not hasattr(context.scene, "sharp_boolean"):
+        return None
+    target = obj if obj is not None else getattr(context, "active_object", None)
+    if target is None or target.type != "MESH":
+        return None
+    idx = context.scene.sharp_boolean.active_mod_index
+    if idx < 0 or idx >= len(target.modifiers):
+        return None
+    mod = target.modifiers[idx]
+    if not is_supported_boolean_modifier(mod):
+        return None
+    if target.modifiers.active is not None and target.modifiers.active != mod:
+        return None
+    return mod
 
 
 def get_target_boolean_modifier(obj):
@@ -548,7 +623,7 @@ def sync_active_modifier_solver(context, solver: str):
     if context is None:
         return
     target = getattr(context, "active_object", None)
-    mod = get_active_boolean_modifier(target)
+    mod = get_selected_panel_boolean_modifier(context, target)
     if mod is None:
         return
 
@@ -566,7 +641,7 @@ def sync_active_modifier_operation(context, operation: str):
     if context is None:
         return
     target = getattr(context, "active_object", None)
-    mod = get_active_boolean_modifier(target)
+    mod = get_selected_panel_boolean_modifier(context, target)
     if mod is None:
         return
 
@@ -584,7 +659,7 @@ def sync_active_modifier_edge_flags(context, settings):
     if context is None:
         return
     target = getattr(context, "active_object", None)
-    mod = get_active_boolean_modifier(target)
+    mod = get_selected_panel_boolean_modifier(context, target)
     if mod is None or not is_sharp_bool_modifier(mod):
         return
 
@@ -609,7 +684,7 @@ def sync_active_modifier_cutters(context, settings):
     if context is None:
         return
     target = getattr(context, "active_object", None)
-    mod = get_active_boolean_modifier(target)
+    mod = get_selected_panel_boolean_modifier(context, target)
     if mod is None:
         return
 
@@ -629,7 +704,7 @@ def sync_active_modifier_parenting(context, should_parent: bool):
     if context is None:
         return
     target = getattr(context, "active_object", None)
-    mod = get_active_boolean_modifier(target)
+    mod = get_selected_panel_boolean_modifier(context, target)
     if mod is None:
         return
 
@@ -821,6 +896,7 @@ class SHARPBOOL_OT_add_boolean(Operator):
             with suppress_ui_sync():
                 settings.active_mod_index = get_modifier_index(target, added_mod)
                 settings.solver = solver
+            mark_selection_synced(context)
 
         target.data.update()
         _tag_view3d_redraw(context)
@@ -942,6 +1018,7 @@ class SHARPBOOL_OT_live_slice(Operator):
                 settings.active_mod_index = get_modifier_index(target, diff_mod)
                 settings.operation = "DIFFERENCE"
                 settings.solver = solver
+            mark_selection_synced(context)
 
         target.data.update()
         slice_obj.data.update()
@@ -968,12 +1045,12 @@ class SHARPBOOL_OT_remove_boolean(Operator):
         active = context.active_object
         if active is None or active.type != "MESH" or context.mode != "OBJECT":
             return False
-        return get_target_boolean_modifier(active) is not None
+        return get_selected_panel_boolean_modifier(context, active) is not None
 
     def execute(self, context):
         settings = context.scene.sharp_boolean
         target = context.active_object
-        mod = get_target_boolean_modifier(target)
+        mod = get_selected_panel_boolean_modifier(context, target)
         if mod is None:
             return {"CANCELLED"}
 
@@ -996,7 +1073,7 @@ class SHARPBOOL_OT_remove_boolean(Operator):
             sync_panel_from_modifier(settings, next_mod)
         else:
             with suppress_ui_sync():
-                settings.active_mod_index = 0
+                settings.active_mod_index = -1
 
         target.data.update()
         _tag_view3d_redraw(context)
@@ -1074,12 +1151,12 @@ class SHARPBOOL_OT_move_boolean(Operator):
         active = context.active_object
         if active is None or active.type != "MESH" or context.mode != "OBJECT":
             return False
-        return get_target_boolean_modifier(active) is not None and len(active.modifiers) > 1
+        return get_selected_panel_boolean_modifier(context, active) is not None and len(active.modifiers) > 1
 
     def execute(self, context):
         settings = context.scene.sharp_boolean
         target = context.active_object
-        mod = get_target_boolean_modifier(target)
+        mod = get_selected_panel_boolean_modifier(context, target)
         if mod is None:
             return {"CANCELLED"}
 
@@ -1303,11 +1380,12 @@ class SHARPBOOL_OT_apply_boolean(Operator):
         if self.apply_all:
             mods = get_boolean_modifiers(target)
         else:
-            mod = get_target_boolean_modifier(target)
+            mod = get_selected_panel_boolean_modifier(context, target)
             mods = [mod] if mod is not None else []
 
         if not mods:
-            self.report({"WARNING"}, "No Boolean modifiers found on the active object.")
+            msg = "No Boolean modifiers found on the active object." if self.apply_all else "No active Boolean selected."
+            self.report({"WARNING"}, msg)
             return {"CANCELLED"}
 
         if target.data.users > 1:
@@ -1342,7 +1420,7 @@ class SHARPBOOL_OT_apply_boolean(Operator):
             sync_panel_from_modifier(settings, next_mod)
         else:
             with suppress_ui_sync():
-                settings.active_mod_index = 0
+                settings.active_mod_index = -1
 
         _tag_view3d_redraw(context)
         if warnings and applied_count == 0:
